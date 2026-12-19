@@ -1,0 +1,69 @@
+name: CI
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22 # must match the version chosen in cPanel
+      - name: Secret scan
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --exit-code 1 .
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build --if-present
+      - name: Package release
+        if: github.event_name == 'push'
+        run: |
+          npm prune --omit=dev
+          tar -czf "$RUNNER_TEMP/release.tar.gz" --exclude=./.git --exclude=./.github --exclude=./test .
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  # Separate job so that npm packages never run with a write-enabled token.
+  publish:
+    if: github.event_name == 'push'
+    needs: verify
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release
+      - name: Publish candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          SUM=$(sha256sum release.tar.gz | cut -d' ' -f1)
+          # Fails if this build already exists: a published build is never replaced.
+          gh release create "build-$GITHUB_SHA" release.tar.gz --target "$GITHUB_SHA" \
+            --prerelease --title "Build ${GITHUB_SHA:0:7}" --notes "Manifest line: $GITHUB_SHA $SUM"
+          printf 'Manifest line for production:\n\n`%s %s`\n' "$GITHUB_SHA" "$SUM" >> "$GITHUB_STEP_SUMMARY"
