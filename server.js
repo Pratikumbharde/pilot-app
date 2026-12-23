@@ -15,7 +15,7 @@ const server = http.createServer((req, res) => {
   }
   if (path === '/') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    return res.end(`Pilot app is running. Release: ${release}\n`);
+    return res.end(`Pilot app version 2. Release: ${release}\n`);
   }
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('Not found\n');
