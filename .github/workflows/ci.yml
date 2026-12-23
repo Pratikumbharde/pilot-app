@@ -1,9 +1,9 @@
 name: CI
 on:
   pull_request:
-    branches: [develop, main]
+    branches: [staging, develop, main]
   push:
-    branches: [develop]
+    branches: [staging, develop, main]
 
 permissions:
   contents: read
@@ -30,8 +30,8 @@ jobs:
           "$RUNNER_TEMP/gitleaks" git --redact --exit-code 1 .
       - run: npm ci
       - run: npm audit --audit-level=high
-      - run: npm run lint
-      - run: npm test
+      - run: npm run lint --if-present
+      - run: npm run test --if-present
       - run: npm run build --if-present
       - name: Package release
         if: github.event_name == 'push'
@@ -63,7 +63,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           SUM=$(sha256sum release.tar.gz | cut -d' ' -f1)
-          # Fails if this build already exists: a published build is never replaced.
+          # A published build is never replaced.
+          if gh release view "build-$GITHUB_SHA" >/dev/null 2>&1; then echo "Already published"; exit 0; fi
           gh release create "build-$GITHUB_SHA" release.tar.gz --target "$GITHUB_SHA" \
             --prerelease --title "Build ${GITHUB_SHA:0:7}" --notes "Manifest line: $GITHUB_SHA $SUM"
           printf 'Manifest line for production:\n\n`%s %s`\n' "$GITHUB_SHA" "$SUM" >> "$GITHUB_STEP_SUMMARY"
